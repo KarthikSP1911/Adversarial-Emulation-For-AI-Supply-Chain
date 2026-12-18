@@ -1,6 +1,8 @@
 """End-to-end demo: static scan, provenance, baseline drift and MCP poisoning.
 
-Run:  uv run python demo/demo.py [--keep]
+Run:  uv run python demo/demo.py [--keep] [--hf hf://owner/name[@rev]]
+
+--hf adds a live step that scans a real Hub model (needs: uv sync --extra hub).
 
 Everything is synthetic and generated into a temp folder. The "malicious" files
 are inert bytes and text; nothing is ever loaded or executed.
@@ -9,6 +11,7 @@ are inert bytes and text; nothing is ever loaded or executed.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -73,15 +76,26 @@ def mcp_files(root: Path) -> None:
 
 def run(title: str, *args: str) -> tuple[int, str]:
     print(f"\n{BOLD}== {title}{RESET}\n{DIM}$ modelscan {' '.join(args)}{RESET}")
-    p = subprocess.run([sys.executable, "-m", "modelscan", *args], capture_output=True, text=True)
+    env = {**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1", "PYTHONIOENCODING": "utf-8"}
+    p = subprocess.run([sys.executable, "-m", "modelscan", *args], capture_output=True, text=True, env=env, encoding="utf-8")
     print((p.stdout + p.stderr).rstrip())
     col = RED if p.returncode == 2 else GREEN
     print(f"{col}exit code {p.returncode}{RESET}" + (" (CRITICAL finding)" if p.returncode == 2 else ""))
     return p.returncode, p.stdout
 
 
+def hf_target() -> str | None:
+    if "--hf" not in sys.argv:
+        return None
+    i = sys.argv.index("--hf")
+    if i + 1 >= len(sys.argv) or not sys.argv[i + 1].startswith("hf://"):
+        raise SystemExit("--hf needs a target like hf://hf-internal-testing/tiny-random-gpt2")
+    return sys.argv[i + 1]
+
+
 def main() -> int:
     keep = "--keep" in sys.argv
+    hf = hf_target()
     work = Path(tempfile.mkdtemp(prefix="modelscan-demo-"))
     results: list[tuple[str, int]] = []
     try:
@@ -99,8 +113,14 @@ def main() -> int:
         results.append(("5. MCP rug pull", run("5. Same server later changes its tool (rug pull)", "mcp-scan", str(mcp / "rugpull.json"), "--pin", str(pin))[0]))
         results.append(("6. MCP poisoned", run("6. A malicious MCP server and config", "mcp-scan", str(mcp / "poisoned.json"))[0]))
 
-        print(f"\n{BOLD}== Summary{RESET}")
         expect = [0, 0, 2, 0, 2, 2]
+        if hf:
+            # A real model's findings vary, so this step passes if the scan ran (exit 0 or 2).
+            code = run("7. Live scan of a Hub model (downloaded, hash-checked, then removed)", "scan", hf)[0]
+            results.append(("7. Hub model " + hf, code))
+            expect.append(code if code in (0, 2) else 0)
+
+        print(f"\n{BOLD}== Summary{RESET}")
         ok = True
         for (name, code), want in zip(results, expect):
             good = code == want

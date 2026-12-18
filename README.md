@@ -31,7 +31,7 @@ uv run modelscan mcp-scan tools.json [--pin pin.json]         # MCP tool poisoni
 uv run modelscan mcp-scan tools.json --write-pin pin.json     # approve a server
 ```
 
-Demo (synthetic data, nothing is executed): `uv run python demo/demo.py` runs the clean model, baseline, tampered model, MCP pin, rug pull and poisoned server in one go. Add `--keep` to keep the samples.
+Demo (synthetic data, nothing is executed): `uv run python demo/demo.py` runs the clean model, baseline, tampered model, MCP pin, rug pull and poisoned server in one go. Add `--keep` to keep the samples, or `--hf hf://owner/name` to add a live Hub scan as step 7.
 
 Rules: [documents/mcp-and-provenance-rules.md](documents/mcp-and-provenance-rules.md).
 
