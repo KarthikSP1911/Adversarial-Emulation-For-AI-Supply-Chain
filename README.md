@@ -31,6 +31,8 @@ uv run modelscan mcp-scan tools.json [--pin pin.json]         # MCP tool poisoni
 uv run modelscan mcp-scan tools.json --write-pin pin.json     # approve a server
 ```
 
+Demo (synthetic data, nothing is executed): `uv run python demo/demo.py` runs the clean model, baseline, tampered model, MCP pin, rug pull and poisoned server in one go. Add `--keep` to keep the samples.
+
 Rules: [documents/mcp-and-provenance-rules.md](documents/mcp-and-provenance-rules.md).
 
 Exit code is `2` if any CRITICAL finding is reported, `0` otherwise.
