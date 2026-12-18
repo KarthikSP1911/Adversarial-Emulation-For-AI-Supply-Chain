@@ -24,6 +24,15 @@ uv run modelscan scan <file-or-folder> --out report.json
 uv run pytest -q                                # run tests
 ```
 
+```sh
+uv run modelscan baseline <folder> --out baseline.json        # save a trusted model's hashes, revision, config
+uv run modelscan scan <folder> --baseline baseline.json       # detect tampering and version changes
+uv run modelscan mcp-scan tools.json [--pin pin.json]         # MCP tool poisoning, rug pulls
+uv run modelscan mcp-scan tools.json --write-pin pin.json     # approve a server
+```
+
+Rules: [documents/mcp-and-provenance-rules.md](documents/mcp-and-provenance-rules.md).
+
 Exit code is `2` if any CRITICAL finding is reported, `0` otherwise.
 
 ### Try it on a sample model
