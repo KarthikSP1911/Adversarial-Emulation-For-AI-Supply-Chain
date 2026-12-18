@@ -117,7 +117,8 @@ def _check_text(file: str, tool: str, where: str, text: str, rules: list, rule_o
             continue
         seen.add((rule, label))
         out.append(_f(
-            rule_override or rule, sev, file, f"Tool {tool!r} {where}: {label}",
+            rule_override or rule, sev, file,
+            f"Tool output {tool!r}: {label}" if where == "output" else f"Tool {tool!r} {where}: {label}",
             atlas=ATLAS_PROMPT_INJECTION if rule in ("MCP-001", "MCP-002", "MCP-003") else ATLAS_PLUGIN_COMPROMISE,
             tool=tool, where=where, excerpt=_excerpt(clean, m),
         ))  # fmt: skip
