@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -20,6 +21,7 @@ import tempfile
 from pathlib import Path
 
 BOLD, DIM, RED, GREEN, RESET = "\033[1m", "\033[2m", "\033[31m", "\033[32m", "\033[0m"
+VERDICTS: list[str] = []  # verdict printed by each run(), in order
 
 
 def st(path: Path, tensors: dict[str, list[int]]) -> None:
@@ -80,6 +82,8 @@ def run(title: str, *args: str) -> tuple[int, str]:
     p = subprocess.run([sys.executable, "-m", "modelscan", *args], capture_output=True, text=True, env=env, encoding="utf-8")
     print((p.stdout + p.stderr).rstrip())
     col = RED if p.returncode == 2 else GREEN
+    m = re.search(r"VERDICT: (\w+)", p.stdout)
+    VERDICTS.append(m.group(1) if m else "-")
     print(f"{col}exit code {p.returncode}{RESET}" + (" (CRITICAL finding)" if p.returncode == 2 else ""))
     return p.returncode, p.stdout
 
@@ -106,7 +110,7 @@ def main() -> int:
         results.append(("1. Clean model", run("1. Scan a clean model", "scan", str(model))[0]))
         results.append(("2. Baseline", run("2. Save a baseline of the trusted model", "baseline", str(model), "--out", str(base))[0]))
         tamper(model)
-        results.append(("3. Tampered model", run("3. Same model after tampering (weights, config, code, deps)", "scan", str(model), "--baseline", str(base))[0]))
+        results.append(("3. Tampered model", run("3. Same model after tampering (weights, config, code, deps)", "scan", str(model), "--baseline", str(base), "--out", str(work / "report.html"))[0]))
 
         pin = work / "pin.json"
         results.append(("4. MCP clean + pin", run("4. Approve an MCP server (save pin)", "mcp-scan", str(mcp / "good.json"), "--write-pin", str(pin))[0]))
@@ -122,14 +126,14 @@ def main() -> int:
 
         print(f"\n{BOLD}== Summary{RESET}")
         ok = True
-        for (name, code), want in zip(results, expect):
+        for (name, code), want, verdict in zip(results, expect, VERDICTS[: len(results)]):
             good = code == want
             ok &= good
-            print(f"  {GREEN + 'PASS' if good else RED + 'FAIL'}{RESET}  {name}: exit {code} (expected {want})")
+            print(f"  {GREEN + 'PASS' if good else RED + 'FAIL'}{RESET}  {name}: exit {code} (expected {want}), verdict {verdict}")
         return 0 if ok else 1
     finally:
         if keep:
-            print(f"\nSamples kept in {work}")
+            print(f"\nSamples and report.html kept in {work}")
         else:
             shutil.rmtree(work, ignore_errors=True)
 

@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import typer
@@ -8,8 +9,11 @@ from modelscan.ingest import open_target
 from modelscan.ingest.hub import verify_published
 from modelscan.mcp import scan as mcp_scan
 from modelscan.mcp.scanner import snapshot_of
-from modelscan.models import InspectorResult, Severity, Status
+from modelscan.models import Severity, Status
 from modelscan.provenance import baseline as baseline_mod
+from modelscan.report import FORMATS, Report, build, render
+from modelscan.report import format_for as report_format_for
+from modelscan.report.renderers import text as report_text
 from modelscan.static import scan as static_scan
 
 app = typer.Typer(help="modelscan: a pre-production checkpoint for AI models.")
@@ -26,27 +30,35 @@ def version() -> None:
     typer.echo(__version__)
 
 
-def _emit(result: InspectorResult, json_out: bool, out: Path | None, header: str) -> None:
-    payload = result.model_dump_json(indent=2)
+FAIL_ON = {"critical": Severity.CRITICAL, "high": Severity.HIGH, "medium": Severity.MEDIUM, "low": Severity.LOW}
+_RANK = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3, Severity.INFO: 4}
+
+
+def _emit(report: Report, fmt: str, json_out: bool, out: Path | None, fail_on: str) -> None:
+    """Print the report and exit 2 if any finding reaches the --fail-on severity."""
+    if fail_on != "never" and fail_on not in FAIL_ON:
+        raise typer.BadParameter(f"--fail-on must be one of: {', '.join([*FAIL_ON, 'never'])}")
+    if fmt not in FORMATS:
+        raise typer.BadParameter(f"--format must be one of: {', '.join(FORMATS)}")
+    fmt = "json" if json_out else fmt
     if out:
-        out.write_text(payload)
-    if json_out:
-        typer.echo(payload)
+        out.write_text(render(report, report_format_for(fmt, out)), encoding="utf-8")
+    if fmt == "text":
+        typer.echo(report_text(report, color=sys.stdout.isatty()))
     else:
-        typer.echo(f"{header} - status: {result.status.value}")
-        for f in result.findings:
-            typer.echo(f"[{f.severity.value}] {f.rule_id} {f.file}: {f.message}")
-        if result.error:
-            typer.echo(f"error: {result.error}", err=True)
-    critical = any(f.severity == Severity.CRITICAL for f in result.findings)
-    raise typer.Exit(code=2 if critical else 0)
+        typer.echo(render(report, fmt))
+    limit = FAIL_ON.get(fail_on)
+    hit = limit is not None and any(_RANK[f.severity] <= _RANK[limit] for f in report.findings)
+    raise typer.Exit(code=2 if hit else 0)
 
 
 @app.command()
 def scan(
     target: str = typer.Argument(..., help="File, folder, or hf://owner/name[@revision]"),
-    json_out: bool = typer.Option(False, "--json", help="Print JSON output"),
-    out: Path | None = typer.Option(None, "--out", help="Write JSON report to file"),
+    json_out: bool = typer.Option(False, "--json", help="Same as --format json"),
+    fmt: str = typer.Option("text", "--format", "-f", help="text, json, md, html or sarif"),
+    out: Path | None = typer.Option(None, "--out", help="Also write the report to a file (format from --format, else the file suffix)"),
+    fail_on: str = typer.Option("critical", "--fail-on", help="Exit 2 at this severity or worse: critical, high, medium, low, never"),
     baseline: Path | None = typer.Option(
         None, "--baseline", help="Baseline from 'modelscan baseline': detect hash, version and config changes"
     ),
@@ -76,7 +88,9 @@ def scan(
         if prov.status == Status.ERROR:
             result.status = Status.ERROR
             result.error = "; ".join(e for e in (result.error, prov.error) if e)
-    _emit(result, json_out, out, f"Scanned {len(files)} file(s)")
+    inspected = sum(1 for r in result.manifest if r.kind != "skipped")
+    report = build(result, kind="model", target=target, inspected=inspected, total_inputs=len(files))
+    _emit(report, fmt, json_out, out, fail_on)
 
 
 @app.command()
@@ -104,8 +118,10 @@ def mcp_scan_cmd(
     inputs: list[Path] = typer.Argument(..., help="tools/list JSON or MCP client config (mcpServers)"),
     pin: Path | None = typer.Option(None, "--pin", help="Snapshot to compare against (rug pull, schema, identity)"),
     write_pin: Path | None = typer.Option(None, "--write-pin", help="Save a snapshot of the first input"),
-    json_out: bool = typer.Option(False, "--json", help="Print JSON output"),
-    out: Path | None = typer.Option(None, "--out", help="Write JSON report to file"),
+    json_out: bool = typer.Option(False, "--json", help="Same as --format json"),
+    fmt: str = typer.Option("text", "--format", "-f", help="text, json, md, html or sarif"),
+    out: Path | None = typer.Option(None, "--out", help="Also write the report to a file (format from --format, else the file suffix)"),
+    fail_on: str = typer.Option("critical", "--fail-on", help="Exit 2 at this severity or worse: critical, high, medium, low, never"),
 ) -> None:
     """Scan MCP tool definitions, configs and tool outputs for poisoning."""
     for p in inputs:
@@ -118,4 +134,6 @@ def mcp_scan_cmd(
             typer.echo(f"Snapshot written to {write_pin}", err=True)
         except ValueError as exc:
             raise typer.BadParameter(f"Cannot snapshot {inputs[0]}: {exc}") from exc
-    _emit(result, json_out, out, f"Scanned {len(inputs)} MCP input(s)")
+    unreadable = any(f.rule_id == "MCP-012" for f in result.findings)
+    report = build(result, kind="mcp", target=", ".join(str(p) for p in inputs), total_inputs=len(inputs), unreadable=unreadable)
+    _emit(report, fmt, json_out, out, fail_on)

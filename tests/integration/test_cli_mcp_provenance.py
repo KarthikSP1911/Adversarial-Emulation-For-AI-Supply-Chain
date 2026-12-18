@@ -62,3 +62,28 @@ def test_mcp_scan_pin_flow(tmp_path: Path) -> None:
 
 def test_mcp_scan_missing_file() -> None:
     assert runner.invoke(app, ["mcp-scan", "nope.json"]).exit_code != 0
+
+
+def test_formats_fail_on_and_out_suffix(tmp_path: Path) -> None:
+    _model(tmp_path)
+    (tmp_path / "requirements.txt").write_text("--extra-index-url https://x.example\n")  # HIGH only
+    assert runner.invoke(app, ["scan", str(tmp_path)]).exit_code == 0
+    assert runner.invoke(app, ["scan", str(tmp_path), "--fail-on", "high"]).exit_code == 2
+    assert runner.invoke(app, ["scan", str(tmp_path), "--fail-on", "never"]).exit_code == 0
+    assert runner.invoke(app, ["scan", str(tmp_path), "--fail-on", "bogus"]).exit_code != 0
+    assert runner.invoke(app, ["scan", str(tmp_path), "--format", "pdf"]).exit_code != 0
+
+    res = runner.invoke(app, ["scan", str(tmp_path)])
+    assert "VERDICT: REVIEW" in res.output
+    html = tmp_path.parent / "r.html"
+    assert runner.invoke(app, ["scan", str(tmp_path), "--out", str(html)]).exit_code == 0
+    assert html.read_text(encoding="utf-8").startswith("<!doctype html>")
+    sarif = runner.invoke(app, ["scan", str(tmp_path), "--format", "sarif"])
+    assert json.loads(sarif.output)["version"] == "2.1.0"
+
+
+def test_empty_mcp_input_is_inconclusive(tmp_path: Path) -> None:
+    doc = tmp_path / "empty.json"
+    doc.write_text("{}")
+    res = runner.invoke(app, ["mcp-scan", str(doc), "--json"])
+    assert json.loads(res.output)["verdict"]["decision"] == "INCONCLUSIVE"

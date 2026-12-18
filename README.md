@@ -33,6 +33,15 @@ uv run modelscan mcp-scan tools.json --write-pin pin.json     # approve a server
 
 Demo (synthetic data, nothing is executed): `uv run python demo/demo.py` runs the clean model, baseline, tampered model, MCP pin, rug pull and poisoned server in one go. Add `--keep` to keep the samples, or `--hf hf://owner/name` to add a live Hub scan as step 7.
 
+Every scan ends with a verdict (`BLOCK`, `REVIEW`, `INCONCLUSIVE` or `PASS`) and the findings behind it:
+
+```sh
+uv run modelscan scan <target> --format html --out report.html   # also: text, json, md, sarif
+uv run modelscan scan <target> --fail-on high                     # exit 2 at HIGH or worse (default: critical)
+```
+
+Policy and report fields: [documents/verdict-and-report.md](documents/verdict-and-report.md).
+
 Rules: [documents/mcp-and-provenance-rules.md](documents/mcp-and-provenance-rules.md).
 
 Exit code is `2` if any CRITICAL finding is reported, `0` otherwise.
