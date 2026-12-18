@@ -17,6 +17,7 @@ Rule IDs
 - PRV-010  Config drift since baseline
 - PRV-011  Dependency drift since baseline
 - PRV-012  Baseline unusable (fail closed)
+- PRV-013  hf:// download differs from the Hub's published SHA-256 (raised by ingest)
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ def scan(
         coverage.append(f"baseline: compared {len(base.get('files', {}))} file(s)")
     else:
         coverage.append("provenance: no baseline supplied; version-change checks did not run")
-    coverage.append("provenance: offline checks only; no hub or registry was contacted")
+    coverage.append("provenance: checks read local files only; the hub is contacted only by the hf:// download")
     return InspectorResult(
         inspector=common.INSPECTOR,
         status=Status.ERROR if errors else Status.OK,

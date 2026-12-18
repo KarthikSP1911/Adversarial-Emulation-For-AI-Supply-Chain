@@ -46,7 +46,15 @@ uv run --with huggingface_hub hf download hf-internal-testing/tiny-random-gpt2 -
 uv run modelscan scan samples/tiny-gpt2
 ```
 
-`hf://` targets are not supported yet, so download the model first.
+Or scan straight from the Hub (needs `uv sync --extra hub`):
+
+```sh
+uv run modelscan scan hf://hf-internal-testing/tiny-random-gpt2
+uv run modelscan scan hf://owner/name@<revision> --dest ./downloads/name   # pin a revision, keep the files
+uv run modelscan baseline hf://owner/name --out baseline.json
+```
+
+The revision is resolved to an exact commit before download, files are fetched into a temp folder (removed afterwards unless `--dest`), and each LFS file is compared with the SHA-256 the Hub publishes (PRV-013). Nothing is imported or executed. Repos over 20 GB are refused.
 
 ## Project structure
 

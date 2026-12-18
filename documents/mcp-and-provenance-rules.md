@@ -1,6 +1,6 @@
 # MCP security and provenance rules
 
-Both inspectors are static and offline. They read text and JSON; they never connect to an MCP server, run a command from a config, load a model or contact a hub.
+Both inspectors are static. The only network use is the optional `hf://` download. They read text and JSON; they never connect to an MCP server, run a command from a config, load a model or contact a hub.
 Findings carry `evidence.atlas` where a MITRE ATLAS technique applies.
 
 ## MCP (`modelscan mcp-scan`)

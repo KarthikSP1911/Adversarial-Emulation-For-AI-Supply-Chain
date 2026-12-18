@@ -4,7 +4,8 @@ from pathlib import Path
 import typer
 
 from modelscan import __version__, provenance
-from modelscan.ingest import resolve_target
+from modelscan.ingest import open_target
+from modelscan.ingest.hub import verify_published
 from modelscan.mcp import scan as mcp_scan
 from modelscan.mcp.scanner import snapshot_of
 from modelscan.models import InspectorResult, Severity, Status
@@ -25,11 +26,6 @@ def version() -> None:
     typer.echo(__version__)
 
 
-def _root(target: str, files: list[Path]) -> Path:
-    path = Path(target)
-    return path if path.is_dir() else (files[0].parent if files else path)
-
-
 def _emit(result: InspectorResult, json_out: bool, out: Path | None, header: str) -> None:
     payload = result.model_dump_json(indent=2)
     if out:
@@ -48,50 +44,58 @@ def _emit(result: InspectorResult, json_out: bool, out: Path | None, header: str
 
 @app.command()
 def scan(
-    target: str = typer.Argument(..., help="File, folder, or hf://user/model"),
+    target: str = typer.Argument(..., help="File, folder, or hf://owner/name[@revision]"),
     json_out: bool = typer.Option(False, "--json", help="Print JSON output"),
     out: Path | None = typer.Option(None, "--out", help="Write JSON report to file"),
     baseline: Path | None = typer.Option(
         None, "--baseline", help="Baseline from 'modelscan baseline': detect hash, version and config changes"
     ),
+    dest: Path | None = typer.Option(None, "--dest", help="For hf:// targets: keep the download here"),
 ) -> None:
     """Statically scan a model artifact and check its provenance."""
-    files = resolve_target(target)
-    root = _root(target, files)
+    with open_target(target, dest) as res:
+        files, root = res.files, res.root
+        base = None
+        if baseline is not None:
+            try:
+                base = baseline_mod.load(baseline)
+            except (OSError, ValueError) as exc:
+                raise typer.BadParameter(f"Baseline {baseline}: {exc}") from exc
 
-    base = None
-    if baseline is not None:
-        try:
-            base = baseline_mod.load(baseline)
-        except (OSError, ValueError) as exc:
-            raise typer.BadParameter(f"Baseline {baseline}: {exc}") from exc
+        result = static_scan(files, root=root, pinned=baseline_mod.pins_from(base) if base else None)
+        hashes = {r.path: r.sha256 for r in result.manifest if r.sha256}
+        prov = provenance.scan(files, root, hashes=hashes, base=base)
 
-    result = static_scan(files, root=root, pinned=baseline_mod.pins_from(base) if base else None)
-    hashes = {r.path: r.sha256 for r in result.manifest if r.sha256}
-    prov = provenance.scan(files, root, hashes=hashes, base=base)
-
-    result.findings += prov.findings
-    result.coverage += prov.coverage
-    if prov.status == Status.ERROR:
-        result.status = Status.ERROR
-        result.error = "; ".join(e for e in (result.error, prov.error) if e)
+        result.findings += prov.findings
+        result.coverage += res.notes + prov.coverage
+        if res.hub:
+            result.findings += verify_published(res.hub, hashes)
+            result.coverage.append(
+                f"hub: {len(res.hub.published)} file(s) compared with the SHA-256 the Hub publishes"
+            )
+        if prov.status == Status.ERROR:
+            result.status = Status.ERROR
+            result.error = "; ".join(e for e in (result.error, prov.error) if e)
     _emit(result, json_out, out, f"Scanned {len(files)} file(s)")
 
 
 @app.command()
 def baseline(
-    target: str = typer.Argument(..., help="Folder of a model you trust"),
+    target: str = typer.Argument(..., help="Folder, or hf://owner/name[@rev], of a model you trust"),
     out: Path = typer.Option(..., "--out", help="Where to write the baseline JSON"),
+    dest: Path | None = typer.Option(None, "--dest", help="For hf:// targets: keep the download here"),
 ) -> None:
     """Record hashes, revision, config keys and dependencies of a trusted model."""
-    files = resolve_target(target)
-    root = _root(target, files)
-    result = static_scan(files, root=root)
-    if any(f.severity == Severity.CRITICAL for f in result.findings):
-        typer.echo("Refusing to baseline: the scan found CRITICAL findings. Run 'modelscan scan' first.", err=True)
-        raise typer.Exit(code=2)
-    hashes = {r.path: r.sha256 for r in result.manifest if r.sha256}
-    out.write_text(json.dumps(provenance.make_baseline(files, root, hashes), indent=2))
+    with open_target(target, dest) as res:
+        result = static_scan(res.files, root=res.root)
+        if any(f.severity == Severity.CRITICAL for f in result.findings):
+            typer.echo("Refusing to baseline: the scan found CRITICAL findings. Run 'modelscan scan' first.", err=True)
+            raise typer.Exit(code=2)
+        hashes = {r.path: r.sha256 for r in result.manifest if r.sha256}
+        if res.hub and verify_published(res.hub, hashes):
+            typer.echo("Refusing to baseline: files do not match the Hub's published hashes.", err=True)
+            raise typer.Exit(code=2)
+        out.write_text(json.dumps(provenance.make_baseline(res.files, res.root, hashes), indent=2))
     typer.echo(f"Baseline of {len(hashes)} file(s) written to {out}")
 
 

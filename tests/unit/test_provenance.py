@@ -224,4 +224,4 @@ def test_revision_change(tmp_path: Path) -> None:
 
 def test_no_network_or_load(tmp_path: Path) -> None:
     r = _scan(_model(tmp_path))
-    assert any("no hub or registry was contacted" in c for c in r.coverage)
+    assert any("the hub is contacted only by the hf:// download" in c for c in r.coverage)
